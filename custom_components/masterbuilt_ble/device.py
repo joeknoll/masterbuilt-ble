@@ -299,8 +299,8 @@ class MasterbuiltGrill:
     async def set_probe_target(self, probe: int, temp: int) -> None:
         """Set a meat probe's target temperature (A3 command, probes 1-4).
 
-        Experimental: the format is confirmed in the controller firmware but
-        untested on real hardware. temp uses the grill's current scale.
+        Experimental: the format follows the official app but is untested
+        on real hardware. temp uses the grill's current scale.
         """
         self._require_status()
         await self._send_command(

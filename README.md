@@ -88,9 +88,9 @@ If the grill still isn't found, see [Troubleshooting](#troubleshooting).
 | Target temperature | Sensor | The temperature the grill is heating to. Shows *unknown* when no target is set. |
 | Timer remaining | Sensor | Minutes left on the timer. |
 | Timer set | Sensor | Total minutes the timer was set to. |
-| Fan intensity | Sensor | How hard the fan is running, 0–100 %. |
+| Fan intensity | Sensor | Fan output as the grill reports it. A Gravity Series grill only reports 100 (fan at full while heating up) or 0 (anything less), so it isn't a true percentage. Disabled by default. |
 | Probe 1–4 | Sensor | Meat probe temperatures. Show *unknown* when a probe is unplugged. |
-| Heating | Binary sensor | On while the grill is heating. |
+| Heating | Binary sensor | On while the heat source is switched on, as the Masterbuilt app shows it. It stays on while the grill holds its target, even when it is at or above the target. |
 | Timer | Binary sensor | On while a timer is running. |
 | Problem | Binary sensor | On when the grill reports any error. Its attributes list the active errors. |
 | Err 1 – Err 5 | Binary sensor | One per grill error code (probe not plugged in, meat probe malfunction, overheated, charcoal failed to ignite, meat probe above 300 °F). |
@@ -104,6 +104,8 @@ Some entities are **disabled by default**. You can turn them on from the
 device page if you want them:
 
 - **Probe 5–8.** For controllers that support more than four probes.
+- **Fan intensity.** The grill reports only 0 or 100 %, not the actual fan
+  speed.
 
 ## Controlling the grill (work in progress)
 
@@ -133,8 +135,7 @@ ignition source doesn't make sense.
 Two more commands are implemented as experimental, with no entities yet:
 
 - **`A3`, meat probe targets.** Sets the target temperature of probe 1–4.
-  The format is confirmed in the controller firmware but hasn't been tested
-  on a grill.
+  The format follows the official app but hasn't been tested on a grill.
 - **`A2`, status request (`A2 00 00`).** The official app sends this only to
   the oldest controllers. A Gravity Series grill ignores it and sends status
   on its own.
@@ -160,6 +161,9 @@ If you have a grill where control works, or a packet capture of it, please
 
 - Move the adapter or proxy closer to the grill.
 - Make sure nothing else (such as the phone app) is connecting to the grill.
+- With an ESPHome Bluetooth proxy, if the log shows `Connection reset by
+  peer` or the proxy logs `Removing a non-existing connecting ...`, update
+  and reflash the proxy firmware. That fixed repeated disconnects for one user.
 
 ### Only "Connected" has a value
 
@@ -257,8 +261,8 @@ like this:
 | 1 | Timer on | Bluetooth control enabled |
 | 2 | Timer counts up | Door or lid open |
 | 3 | Min/max temperatures present | Count-up timer running |
-| 4 | Has a smoker element | Smoker element on |
-| 5 | Has a fan (charcoal) | Fan on (heating) |
+| 4 | Has a smoker element | Smoker element switched on |
+| 5 | Has a fan (charcoal) | Fan heat source switched on |
 | 6 | Has a broiler | Broiler on |
 | 7 | Has smoke on demand | Smoke on demand on |
 
@@ -267,6 +271,21 @@ configuration bits 3 and 5, never configuration bits 4, 6 or 7, and never
 operation bits 2, 4, 6 or 7, so it doesn't report the lid state. It sends 0
 in bytes 6–7 and 10, and sends temperatures as whole numbers.
 Err 2 (meat probe malfunction) is set when any probe reports a fault.
+
+Operation bits 4–7 mean a heat source is switched on and holding a target,
+not that it is heating at that moment. They stay set at and above the
+target, and the app shows its heat-up icon whenever they are set.
+
+The settable range comes from bytes 17–20 when configuration bit 3 is set.
+Otherwise the integration uses the app's defaults: 150–700 °F / 65–371 °C
+for a fan, and 70–275 °F / 21–135 °C for a smoker element.
+
+**710 Wi-Fi Digital Electric Smoker.** Although it is electric, it reports a
+fan (configuration and operation bit 5), not a smoker element. In °C it
+sends limits of 57 / 2 °C, while its real range is 100–275 °F (37–135 °C).
+135 and 37 converted from °F to °C a second time give exactly 57 and 2, so
+the limits it got from the cloud seem to be converted twice. The integration
+converts limits that are too low to be real back once more.
 
 ### Wi-Fi Status Packet
 

@@ -161,12 +161,23 @@ Status packet (0xB4, 21 bytes)
              bit1  Bluetooth control enabled                  [unconfirmed]
              bit2  door / lid open                            [unconfirmed]
              bit3  count-up timer running                     [assumed]
-             bit4  smoker element on                          [unconfirmed]
-             bit5  fan on (heating)                           [known]
+             bit4  smoker element switched on                 [unconfirmed]
+             bit5  fan heat source switched on                [known]
              bit6  broiler on                                 [unconfirmed]
              bit7  smoke on demand on                         [unconfirmed]
            A Gravity Series grill never sets bits 2, 4, 6 or 7, so it
            doesn't report the lid state. [known]
+           Bits 4-7 say a heat source is switched on (the controller is
+           holding a target). The newer app sends this as the heat
+           source's on/off switch ("heating" in the cloud state, written
+           together with the target). [known] Bit 5 stays set at and above
+           the target. [known] The Classic app shows a heat-up icon
+           whenever bit 4 or 5 is set, and GrillStatus.heating does the
+           same.
+           On a Gravity Series grill, bit 5 turns on whenever a target is
+           set (from the panel, an A4 command or the app) and stays on
+           until the grill is switched off; reaching the target doesn't
+           clear it. [known]
     03     error bitmap: one flag per error, bit n = Err n+1
            (Err 1-5)                                          [known]
              Err 2 (meat probe malfunction) is set when any probe
@@ -183,18 +194,51 @@ Status packet (0xB4, 21 bytes)
     11-12  timer minutes remaining (elapsed when counting up),
            uint16                                             [known]
     13-14  timer minutes set, uint16; 0 when counting up      [known]
-    15-16  fan intensity, uint16, 0-100 %                     [known]
-             100 while heating up in most captures.
+    15-16  fan intensity, uint16                              [known]
+             A Gravity Series grill only ever reports 100 (fan
+             at full, while heating up) or 0 (fan slower than
+             that, or heat off), so it isn't a real percentage.
+             [known] Neither app uses it.
     17-18  maximum settable temperature                       [known]
              700 °F / 371 °C in captures.
     19-20  minimum settable temperature                       [known]
              150 °F / 65 °C in captures.
+           The apps read 17-20 only when configuration bit 3 is
+           set, and fall back to defaults for the heat source:
+           fan 150-700 °F / 65-371 °C, smoker element 70-275 °F
+           / 21-135 °C. [known]
+           The cloud service can change the limits (heat.t2.max
+           / min in its state). Limits set that way in °C seem
+           to be taken as °F and converted to °C a second time
+           when reported (see 710 smoker below); temp_range
+           undoes that. [assumed] The panel's +/- buttons keep
+           the target inside the limits; an A4 target may not
+           be checked against them. [assumed]
 
 Temperatures (04-09, 17-20) are read as int16. A Gravity Series controller
 sends plain integers: it keeps temperatures in °F and, when set to
 Celsius, sends (F - 32) x 5 / 9 rounded toward zero. [known] Other
 implementations treat these fields as IEEE 11073 16-bit SFLOATs; for the
 values seen so far (exponent 0) the two encodings are the same.
+
+Masterbuilt 710 Wi-Fi Digital Electric Smoker (EU)
+--------------------------------------------------
+
+From one user report, in °C: [known]
+
+    B4 28 23 00 38 00 00 00 38 00 00 00 00 00 00 00 00 39 00 02 00
+
+Although it is an electric smoker, it reports a fan heat source
+(configuration bit 5, operation bit 5), not the smoker element (bit 4), so
+its controller is presumably closely related to the Gravity Series one. It
+sends 57 / 2 °C as the limits, but its real range is 100-275 °F (37-135 °C).
+135 and 37 converted from °F to °C again give exactly 57 and 2: the limits
+look like the cloud's °C values converted a second time (see 17-20).
+[assumed] Its other fields and flags match a Gravity Series grill. It sent
+readings while reporting cloud connected and synced (B5 1E), while a Gravity
+Series grill stops sending readings once it is on the cloud, so the 710 may
+differ here, or the two packets came from different moments. [unknown] Its
+limits in °F mode haven't been seen. [unknown]
 
 Probe packet (0xB3, 18 bytes)
 -----------------------------
@@ -241,7 +285,7 @@ A3 command (10 bytes)              [untested]
 
 Temperatures use the grill's current scale. The controller only changes the
 probes whose bit is set; the app sets one probe per command and leaves the
-other bytes 0. The controller accepts only a 10-byte A3, so it can set
+other bytes 0. The command is 10 bytes long, so it can set
 probes 1-4 only.
 
     A3 01 A0 00 00 00 00 00 00 00   set the probe 1 target to 160 °F
@@ -282,6 +326,7 @@ From the Particle library. It did nothing on a grill reporting model
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 STATUS_PACKET_ID = 0xB4
@@ -358,6 +403,24 @@ HANDSHAKE_HELLO = 0x0E
 HANDSHAKE_CHALLENGE = 0x0A
 HANDSHAKE_ACCEPTED = 0x0B
 HANDSHAKE_NONCE_LEN = 8
+
+# Configuration (byte 1) and operation (byte 2) bits of the status packet.
+CONFIG_FAHRENHEIT = 0x01
+CONFIG_TIMER = 0x02
+CONFIG_TEMP_LIMITS = 0x08
+CONFIG_SMOKER_ELEMENT = 0x10
+CONFIG_FAN = 0x20
+OPERATION_POWER = 0x01
+OPERATION_SMOKER_ELEMENT = 0x10
+OPERATION_FAN = 0x20
+
+# Default settable range (min, max) per heat source and unit, as the official
+# apps use when the controller doesn't send its own limits.
+FAN_TEMP_RANGE = {True: (150, 700), False: (65, 371)}
+SMOKER_ELEMENT_TEMP_RANGE = {True: (70, 275), False: (21, 135)}
+# No Masterbuilt grill or smoker tops out below this (200 °F / 93 °C); a
+# lower maximum means the limits weren't sent in the grill's scale.
+MIN_PLAUSIBLE_MAX_TEMP = {True: 200, False: 93}
 # Written by the app before it disconnects.
 SESSION_END = bytes([0x0F, 0x00, 0x00])
 
@@ -368,6 +431,17 @@ def _s16(data: bytes, offset: int) -> int:
 
 def _u16(data: bytes, offset: int) -> int:
     return int.from_bytes(data[offset : offset + 2], "little", signed=False)
+
+
+def _undo_f_to_c(value: int, *, highest: bool) -> int:
+    """Undo the controller's °F to °C conversion, (x - 32) x 5 / 9 truncated.
+
+    Truncation maps one or two inputs to each output; return the highest or
+    the lowest of them.
+    """
+    if highest:
+        return math.ceil((value + 1) * 9 / 5 + 32) - 1
+    return math.ceil(value * 9 / 5 + 32)
 
 
 @dataclass(frozen=True)
@@ -407,19 +481,51 @@ class GrillStatus:
     @property
     def fahrenheit(self) -> bool:
         """True if the grill is configured for °F."""
-        return bool(self.config_flags & 0x01)
+        return bool(self.config_flags & CONFIG_FAHRENHEIT)
 
     @property
     def timer_active(self) -> bool:
-        return bool(self.config_flags & 0x02)
+        return bool(self.config_flags & CONFIG_TIMER)
 
     @property
     def heating(self) -> bool:
-        return bool(self.operation_flags & 0x20)
+        """True while a heat source is switched on, as the official app shows it.
+
+        The controller keeps this set while it holds a target, also at and
+        above the target, so it doesn't mean heat is being made right now.
+        """
+        return bool(self.operation_flags & (OPERATION_FAN | OPERATION_SMOKER_ELEMENT))
 
     @property
     def powered_on(self) -> bool:
-        return bool(self.operation_flags & 0x01)
+        return bool(self.operation_flags & OPERATION_POWER)
+
+    @property
+    def temp_range(self) -> tuple[int, int]:
+        """Settable target temperature range (min, max) in the grill's scale.
+
+        Uses the limits from the packet when the controller sends them.
+        Limits that are too low to be real are taken to have been converted
+        from °F to °C once too often (the 710 smoker does this) and are
+        converted back. Otherwise, or if that still doesn't give a usable
+        range, the app's defaults for the heat source are used.
+        """
+        f = self.fahrenheit
+        if self.config_flags & CONFIG_SMOKER_ELEMENT and not self.config_flags & CONFIG_FAN:
+            default = SMOKER_ELEMENT_TEMP_RANGE[f]
+        else:
+            default = FAN_TEMP_RANGE[f]
+        if not self.config_flags & CONFIG_TEMP_LIMITS:
+            return default
+        floor = MIN_PLAUSIBLE_MAX_TEMP[f]
+        low, high = self.min_temp, self.max_temp
+        if high < floor:
+            # Pick the narrowest range that converts back to what was sent.
+            low = _undo_f_to_c(low, highest=True)
+            high = _undo_f_to_c(high, highest=False)
+        if high < floor or not 0 <= low < high:
+            return default
+        return low, high
 
     @property
     def target_temp(self) -> int | None:

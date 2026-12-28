@@ -36,10 +36,13 @@ def test_fresh_start_fahrenheit():
     assert s.target_temp == 225
     assert s.max_temp == 700
     assert s.min_temp == 150
+    assert s.temp_range == (150, 700)
+    assert not s.heating
     assert s.active_errors == []
 
 
 def test_heat_to_420_no_timer():
+    # At the target: heat stays switched on even with the fan idle.
     s = status("B4292300A2010000A40100000000000000BC029600")
     assert s.heating
     assert s.cavity_temp == 418
@@ -229,3 +232,30 @@ def test_powered_on_flag():
     assert not status("B429020048000000E10000000000000000BC029600").powered_on
     # Captured right after sending the A4 power-off command.
     assert not status("B42900002E000000000000000000000000BC029600").powered_on
+
+
+def test_710_smoker_celsius():
+    # Masterbuilt 710 Wi-Fi Digital Electric Smoker (EU), from a user report:
+    # heating to 56 °C, at 56 °C. Its limits arrive converted twice (57 / 2).
+    s = status("B42823003800000038000000000000000039000200")
+    assert not s.fahrenheit
+    assert s.cavity_temp == 56
+    assert s.target_temp == 56
+    assert (s.min_temp, s.max_temp) == (2, 57)
+    assert s.temp_range == (37, 135)
+    assert s.heating
+
+
+def test_temp_range_without_limits_uses_defaults():
+    # Configuration bit 3 cleared: fall back to the fan defaults.
+    s = status("B42023003800000038000000000000000039000200")
+    assert s.temp_range == (65, 371)
+    # Smoker element only (bit 4), °F.
+    s = status("B41123003800000038000000000000000039000200")
+    assert s.temp_range == (70, 275)
+
+
+def test_temp_range_implausible_falls_back():
+    # Limits that stay too low after converting back once: use defaults.
+    s = status("B42823003800000038000000000000000005000100")
+    assert s.temp_range == (65, 371)

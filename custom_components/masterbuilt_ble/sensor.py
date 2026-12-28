@@ -73,6 +73,8 @@ SENSORS: tuple[MasterbuiltSensorEntityDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:fan",
+        # The grill reports only 0 or 100, not the real fan speed.
+        entity_registry_enabled_default=False,
         value_fn=_status(lambda s: s.fan_intensity),
     ),
 ) + tuple(

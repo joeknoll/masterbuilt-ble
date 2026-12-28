@@ -80,12 +80,12 @@ class MasterbuiltTargetTemperature(_MasterbuiltNumber):
     @property
     def native_min_value(self) -> float:
         status = self.grill.status
-        return status.min_temp if status else 150
+        return status.temp_range[0] if status else 150
 
     @property
     def native_max_value(self) -> float:
         status = self.grill.status
-        return status.max_temp if status else 700
+        return status.temp_range[1] if status else 700
 
     @property
     def native_value(self) -> float | None:

@@ -27,6 +27,7 @@ async def async_get_config_entry_diagnostics(
             "fahrenheit": status.fahrenheit,
             "timer_active": status.timer_active,
             "heating": status.heating,
+            "temp_range": status.temp_range,
             "target_temp": status.target_temp,
             "active_errors": status.active_errors,
             "config_flags_bin": f"{status.config_flags:08b}",
